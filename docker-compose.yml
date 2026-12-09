@@ -1,0 +1,55 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: photo
+      POSTGRES_PASSWORD: photo_pw
+      POSTGRES_DB: photos
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./server/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U photo -d photos"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    # noeviction is required by BullMQ so queued jobs are never silently dropped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    ports: ["6379:6379"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  api:
+    build: ./server
+    command: node src/server.js
+    environment: &app-env
+      DATABASE_URL: postgres://photo:photo_pw@postgres:5432/photos
+      REDIS_URL: redis://redis:6379
+      STORAGE_DIR: /data
+      CORS_ORIGIN: http://localhost:5173
+    ports: ["4000:4000"]
+    volumes: [photo-data:/data]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  worker:
+    build: ./server
+    command: node src/worker.js
+    environment: *app-env
+    volumes: [photo-data:/data]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+volumes:
+  pgdata:
+  redisdata:
+  photo-data:
